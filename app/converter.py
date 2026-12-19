@@ -1,11 +1,12 @@
 import base64
+import gc
 import io
 import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import List, Dict, Any, Tuple
+from typing import Any, Dict, List, Tuple
 
 import fitz  # PyMuPDF
 import pytesseract
@@ -13,7 +14,17 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Inches, Pt
 from pdf2docx import Converter
-from PIL import Image
+from PIL import Image, ImageOps
+
+
+def _bounded_matrix(rect: fitz.Rect, target_dpi: int, max_dim: int) -> fitz.Matrix:
+    """Compute a safe zoom matrix that respects target DPI without exceeding max_dim pixels."""
+    scale = target_dpi / 72.0
+    longest = max(rect.width, rect.height, 1.0)
+    if longest * scale > max_dim:
+        scale = max_dim / longest
+    scale = max(scale, 0.2)
+    return fitz.Matrix(scale, scale)
 
 
 def inspect_pdf(pdf_path: str) -> Dict[str, Any]:
@@ -41,12 +52,13 @@ def inspect_pdf(pdf_path: str) -> Dict[str, Any]:
 
 
 def render_pdf_page_png(pdf_path: str, page_number: int = 1, dpi: int = 130) -> bytes:
-    """Render a single 1-indexed PDF page as PNG bytes for fast visual preview."""
+    """Render a single 1-indexed PDF page as PNG bytes with safe pixel bounds."""
     doc = fitz.open(pdf_path)
     try:
         idx = max(0, min(page_number - 1, len(doc) - 1))
         page = doc[idx]
-        pix = page.get_pixmap(dpi=dpi, alpha=False)
+        mat = _bounded_matrix(page.rect, target_dpi=dpi, max_dim=1300)
+        pix = page.get_pixmap(matrix=mat, alpha=False)
         return pix.tobytes("png")
     finally:
         doc.close()
@@ -101,34 +113,34 @@ def _crop_letterhead_bands(
     header_pct: float,
     footer_pct: float,
     work_dir: str,
-) -> Tuple[str | None, str | None, float, float]:
-    """Crop high-DPI top letterhead & bottom footer artwork from page 1."""
+) -> Tuple[str | None, str | None]:
+    """Crop crisp, memory-safe top letterhead & bottom footer artwork from page 1."""
     doc = fitz.open(pdf_path)
     try:
         page = doc[0]
         rect = page.rect
         h_img_path = None
         f_img_path = None
-        h_inches = 0.0
-        f_inches = 0.0
 
         if header_pct > 0:
             h_pts = rect.height * (header_pct / 100.0)
             clip = fitz.Rect(0, 0, rect.width, h_pts)
-            pix = page.get_pixmap(clip=clip, dpi=240, alpha=False)
+            mat = _bounded_matrix(clip, target_dpi=220, max_dim=1650)
+            pix = page.get_pixmap(clip=clip, matrix=mat, alpha=False)
             h_img_path = os.path.join(work_dir, "letterhead_header.png")
             pix.save(h_img_path)
-            h_inches = h_pts / 72.0
+            del pix
 
         if footer_pct > 0:
             f_pts = rect.height * (footer_pct / 100.0)
             clip = fitz.Rect(0, rect.height - f_pts, rect.width, rect.height)
-            pix = page.get_pixmap(clip=clip, dpi=240, alpha=False)
+            mat = _bounded_matrix(clip, target_dpi=220, max_dim=1650)
+            pix = page.get_pixmap(clip=clip, matrix=mat, alpha=False)
             f_img_path = os.path.join(work_dir, "letterhead_footer.png")
             pix.save(f_img_path)
-            f_inches = f_pts / 72.0
+            del pix
 
-        return h_img_path, f_img_path, h_inches, f_inches
+        return h_img_path, f_img_path
     finally:
         doc.close()
 
@@ -174,8 +186,8 @@ def _attach_word_letterhead(
     docx_path: str,
     header_img: str | None,
     footer_img: str | None,
-    header_inches: float,
-    footer_inches: float,
+    header_pct: float,
+    footer_pct: float,
     first_page_only: bool,
 ) -> None:
     """Lock letterhead artwork cleanly inside native Word Headers & Footers edge-to-edge."""
@@ -185,9 +197,13 @@ def _attach_word_letterhead(
         section.header_distance = Inches(0)
         section.footer_distance = Inches(0)
 
-        if header_img:
-            if section.top_margin < Inches(header_inches + 0.12):
-                section.top_margin = Inches(header_inches + 0.12)
+        page_h_in = section.page_height.inches
+        max_band = page_h_in * 0.42
+
+        if header_img and header_pct > 0:
+            header_in = min(max_band, page_h_in * (header_pct / 100.0))
+            if section.top_margin.inches < header_in + 0.12:
+                section.top_margin = Inches(header_in + 0.12)
             target_header = section.first_page_header if first_page_only else section.header
             target_header.is_linked_to_previous = False
             p = target_header.paragraphs[0] if target_header.paragraphs else target_header.add_paragraph()
@@ -198,9 +214,10 @@ def _attach_word_letterhead(
             p.paragraph_format.space_after = Pt(0)
             p.add_run().add_picture(header_img, width=section.page_width)
 
-        if footer_img:
-            if section.bottom_margin < Inches(footer_inches + 0.12):
-                section.bottom_margin = Inches(footer_inches + 0.12)
+        if footer_img and footer_pct > 0:
+            footer_in = min(max_band, page_h_in * (footer_pct / 100.0))
+            if section.bottom_margin.inches < footer_in + 0.12:
+                section.bottom_margin = Inches(footer_in + 0.12)
             target_footer = section.first_page_footer if first_page_only else section.footer
             target_footer.is_linked_to_previous = False
             p = target_footer.paragraphs[0] if target_footer.paragraphs else target_footer.add_paragraph()
@@ -214,6 +231,16 @@ def _attach_word_letterhead(
     word_doc.save(docx_path)
 
 
+def _normalized_word_dimensions(rect: fitz.Rect) -> Tuple[float, float]:
+    """Keep Word dimensions within standard paper sizes (fixes oversized phone-scan PDFs)."""
+    w_in = rect.width / 72.0
+    h_in = rect.height / 72.0
+    if w_in > 14.0 or h_in > 14.0 or w_in < 3.0 or h_in < 3.0:
+        # Normalize to A4 matching original orientation
+        return (11.69, 8.27) if w_in > h_in else (8.27, 11.69)
+    return (w_in, h_in)
+
+
 def _ocr_pdf_to_docx(
     pdf_path: str,
     out_docx: str,
@@ -222,15 +249,15 @@ def _ocr_pdf_to_docx(
     footer_pct: float,
     first_page_only: bool,
 ) -> None:
-    """OCR scanned pages into structured editable Word paragraphs while shielding letterhead zones."""
+    """OCR scanned pages into structured editable Word paragraphs using low-RAM grayscale."""
     pdf_doc = fitz.open(pdf_path)
     word_doc = Document()
 
     try:
-        first_rect = pdf_doc[0].rect
+        w_in, h_in = _normalized_word_dimensions(pdf_doc[0].rect)
         sec = word_doc.sections[0]
-        sec.page_width = Inches(first_rect.width / 72.0)
-        sec.page_height = Inches(first_rect.height / 72.0)
+        sec.page_width = Inches(w_in)
+        sec.page_height = Inches(h_in)
         sec.left_margin = Inches(0.85)
         sec.right_margin = Inches(0.85)
         sec.top_margin = Inches(0.75)
@@ -250,19 +277,33 @@ def _ocr_pdf_to_docx(
             bot_cut = rect.height * (footer_pct / 100.0) if apply_lh and footer_pct > 0 else 0
             body_clip = fitz.Rect(0, top_cut, rect.width, max(top_cut + 20, rect.height - bot_cut))
 
-            pix = page.get_pixmap(clip=body_clip, dpi=240, alpha=False)
-            img = Image.open(io.BytesIO(pix.tobytes("png")))
+            # Render directly to grayscale and cap dimensions so Render 512MB RAM never OOMs
+            mat = _bounded_matrix(body_clip, target_dpi=220, max_dim=2100)
+            pix = page.get_pixmap(clip=body_clip, matrix=mat, colorspace=fitz.csGRAY, alpha=False)
+            img = Image.open(io.BytesIO(pix.tobytes("png"))).convert("L")
+            img = ImageOps.autocontrast(img, cutoff=1)
             img_w = img.width
+            del pix
 
-            ocr_data = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
+            ocr_data = pytesseract.image_to_data(
+                img,
+                config="--psm 3",
+                output_type=pytesseract.Output.DICT,
+            )
+            img.close()
+            del img
+            gc.collect()
 
-            # Group recognized words by (block, paragraph, line)
             paragraphs: Dict[Tuple[int, int], Dict[int, List[Tuple[str, int, int]]]] = {}
             n_items = len(ocr_data["text"])
             for i in range(n_items):
                 word = (ocr_data["text"][i] or "").strip()
-                conf = int(float(ocr_data["conf"][i])) if str(ocr_data["conf"][i]).lstrip("-").isdigit() else -1
-                if not word or conf < 25:
+                raw_conf = str(ocr_data["conf"][i])
+                try:
+                    conf = int(float(raw_conf))
+                except ValueError:
+                    conf = -1
+                if not word or conf < 20:
                     continue
                 key = (ocr_data["block_num"][i], ocr_data["par_num"][i])
                 line_num = ocr_data["line_num"][i]
@@ -287,7 +328,6 @@ def _ocr_pdf_to_docx(
                 p.paragraph_format.space_after = Pt(6)
                 run = p.add_run(full_text)
 
-                # Detect centered short headers / titles
                 center_offset = abs(((min_left + max_right) / 2) - (img_w / 2))
                 if len(line_texts) <= 2 and len(full_text) < 85 and center_offset < img_w * 0.08:
                     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -310,18 +350,16 @@ def pdf_to_word(
     first_page_only: bool = True,
     ocr_mode: str = "auto",
 ) -> Dict[str, Any]:
-    """
-    Convert PDF -> DOCX preserving structure, optional Letterhead Lock, and OCR for scans.
-    """
+    """Convert PDF -> DOCX preserving structure, optional Letterhead Lock, and OCR for scans."""
     info = inspect_pdf(pdf_path)
     use_ocr = (ocr_mode == "force") or (ocr_mode == "auto" and info["ocr_recommended"])
     header_pct = max(0.0, min(40.0, float(header_pct))) if letterhead_mode else 0.0
     footer_pct = max(0.0, min(30.0, float(footer_pct))) if letterhead_mode else 0.0
 
     with tempfile.TemporaryDirectory(prefix="pdf2word_") as work_dir:
-        h_img, f_img, h_in, f_in = (None, None, 0.0, 0.0)
+        h_img, f_img = (None, None)
         if letterhead_mode and (header_pct > 0 or footer_pct > 0):
-            h_img, f_img, h_in, f_in = _crop_letterhead_bands(
+            h_img, f_img = _crop_letterhead_bands(
                 pdf_path, header_pct, footer_pct, work_dir
             )
 
@@ -350,9 +388,10 @@ def pdf_to_word(
 
         if letterhead_mode and (h_img or f_img):
             _attach_word_letterhead(
-                out_docx, h_img, f_img, h_in, f_in, first_page_only
+                out_docx, h_img, f_img, header_pct, footer_pct, first_page_only
             )
 
+    gc.collect()
     return {
         "pages": info["pages"],
         "ocr_used": use_ocr,
