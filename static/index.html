@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="author" content="Solomon Oluwadunsin Falabake">
+  <meta name="description" content="DocuFlow Studio — High-fidelity PDF to Word and Word to PDF converter featuring Letterhead Lock Mode, Tesseract OCR for scanned documents, and an interactive PDF Signature Studio.">
+  <title>DocuFlow Studio | Precision PDF ↔ Word Converter &amp; Signer</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <script type="module" src="js/app.js"></script>
+  <script src="js/lastmodified.js" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="logo-box" aria-hidden="true">DF</div>
+        <div>
+          <h1>DocuFlow Studio</h1>
+          <p class="subtitle">Layout-Preserving PDF ↔ Word Converter &bull; Letterhead Lock &bull; OCR &bull; PDF Signer</p>
+        </div>
+      </div>
+      <nav class="tool-tabs" role="tablist" aria-label="Document Tools">
+        <button type="button" class="tab-btn active" data-tab="pdf2word" role="tab" aria-selected="true">PDF → Word</button>
+        <button type="button" class="tab-btn" data-tab="word2pdf" role="tab" aria-selected="false">Word → PDF</button>
+        <button type="button" class="tab-btn" data-tab="signpdf" role="tab" aria-selected="false">Sign PDF</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: PDF TO WORD (WITH LETTERHEAD LOCK + OCR) -->
+    <section id="tab-pdf2word" class="tab-pane active" aria-label="PDF to Word Converter">
+      <div class="split-layout">
+        <div class="card">
+          <h2>PDF → Word (.docx)</h2>
+          <p class="hint">Preserves tables and formatting. Turn on <strong>Letterhead Lock</strong> to keep official logos/headers crisp inside Word's native Header &amp; Footer.</p>
+
+          <label class="dropzone" id="p2wDropzone">
+            <input type="file" id="p2wFile" accept=".pdf" hidden>
+            <strong id="p2wFileName">Click or drop a PDF file here</strong>
+            <span>Digital or scanned PDFs up to 25 MB</span>
+          </label>
+
+          <div id="p2wMetaBadge" class="meta-badge hidden"></div>
+
+          <fieldset class="option-box">
+            <legend>Letterhead Paper Lock</legend>
+            <label class="check-row">
+              <input type="checkbox" id="p2wLetterhead">
+              <span><strong>Lock Letterhead into Word Header &amp; Footer</strong></span>
+            </label>
+            <div id="p2wLetterheadControls" class="sub-controls hidden">
+              <label>
+                Top Letterhead Zone: <strong id="headerPctVal">16%</strong>
+                <input type="range" id="headerPct" min="0" max="40" value="16">
+              </label>
+              <label>
+                Bottom Footer Zone: <strong id="footerPctVal">10%</strong>
+                <input type="range" id="footerPct" min="0" max="30" value="10">
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="firstPageOnly" checked>
+                <span>Letterhead appears on Page 1 only</span>
+              </label>
+              <p class="tiny-hint">Adjust the blue/green guide lines on the preview until they frame your letterhead header and footer cleanly.</p>
+            </div>
+          </fieldset>
+
+          <fieldset class="option-box">
+            <legend>Scanned Document OCR (Tesseract)</legend>
+            <label>OCR Mode
+              <select id="p2wOcrMode">
+                <option value="auto" selected>Auto-Detect (OCR scanned pages only)</option>
+                <option value="force">Force OCR on all pages</option>
+                <option value="off">Off (Digital PDF layout mode only)</option>
+              </select>
+            </label>
+          </fieldset>
+
+          <button type="button" id="p2wConvertBtn" class="btn btn-primary full-width" disabled>Convert to Editable Word (.docx)</button>
+          <div id="p2wStatus" class="status-msg" aria-live="polite"></div>
+        </div>
+
+        <div class="card preview-card">
+          <div class="card-head">
+            <h3>Page 1 Letterhead Guide Preview</h3>
+            <span class="pill" id="p2wGuideTag">Standard Mode</span>
+          </div>
+          <div class="preview-stage" id="p2wPreviewStage">
+            <p class="placeholder-text">Upload a PDF to inspect page layout and visually align Letterhead Lock zones.</p>
+            <div class="page-frame hidden" id="p2wPageFrame">
+              <img id="p2wPreviewImg" alt="PDF Page 1 Preview">
+              <div id="headerOverlay" class="guide-band guide-header hidden"><span>LOCKED HEADER</span></div>
+              <div id="footerOverlay" class="guide-band guide-footer hidden"><span>LOCKED FOOTER</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: WORD TO PDF -->
+    <section id="tab-word2pdf" class="tab-pane" aria-label="Word to PDF Converter">
+      <div class="single-card card">
+        <h2>Word (.docx) → PDF</h2>
+        <p class="hint">Powered by LibreOffice with Windows metric-compatible typography so margins, tables, letterheads, and page breaks stay faithful.</p>
+
+        <label class="dropzone" id="w2pDropzone">
+          <input type="file" id="w2pFile" accept=".docx,.doc,.odt,.rtf" hidden>
+          <strong id="w2pFileName">Click or drop a Word file here (.docx, .doc)</strong>
+          <span>Max file size: 25 MB</span>
+        </label>
+
+        <button type="button" id="w2pConvertBtn" class="btn btn-primary full-width" disabled>Convert to High-Fidelity PDF</button>
+        <div id="w2pStatus" class="status-msg" aria-live="polite"></div>
+
+        <div id="w2pNextStep" class="next-step hidden">
+          <p><strong>PDF Ready!</strong> Want to sign this PDF right now without re-uploading?</p>
+          <div class="btn-row">
+            <button type="button" id="w2pDownloadAgainBtn" class="btn btn-secondary">Download PDF Again</button>
+            <button type="button" id="sendToSignBtn" class="btn btn-accent">Send to Sign PDF Studio →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: INTERACTIVE PDF SIGNATURE STUDIO -->
+    <section id="tab-signpdf" class="tab-pane" aria-label="PDF Signature Studio">
+      <div class="sign-layout">
+        <!-- Left Sidebar: Signature Creator -->
+        <div class="card">
+          <h2>PDF Signature Studio</h2>
+
+          <label class="dropzone compact" id="signDropzone">
+            <input type="file" id="signPdfFile" accept=".pdf" hidden>
+            <strong id="signFileName">Upload PDF to Sign</strong>
+            <span>Or send directly from Word → PDF</span>
+          </label>
+
+          <div class="sig-mode-tabs">
+            <button type="button" class="mini-tab active" data-sigmode="draw">Draw</button>
+            <button type="button" class="mini-tab" data-sigmode="type">Type</button>
+            <button type="button" class="mini-tab" data-sigmode="upload">Upload</button>
+          </div>
+
+          <!-- Draw Mode -->
+          <div id="sigMode-draw" class="sig-pane active">
+            <canvas id="drawCanvas" width="320" height="120" class="sig-canvas"></canvas>
+            <div class="sig-tools">
+              <label class="inline-lbl">Ink:
+                <select id="inkColor">
+                  <option value="#0f172a">Black</option>
+                  <option value="#1d4ed8">Royal Blue</option>
+                  <option value="#991b1b">Crimson</option>
+                </select>
+              </label>
+              <button type="button" id="clearDrawBtn" class="btn btn-outline btn-sm">Clear</button>
+            </div>
+          </div>
+
+          <!-- Type Mode -->
+          <div id="sigMode-type" class="sig-pane">
+            <label>Full Name / Initials
+              <input type="text" id="typeSigInput" placeholder="e.g. S. O. Falabake">
+            </label>
+            <label>Style
+              <select id="typeSigFont">
+                <option value="italic 44px 'Brush Script MT', 'Segoe Script', cursive">Classic Script</option>
+                <option value="italic 38px Georgia, 'Times New Roman', serif">Executive Serif</option>
+                <option value="600 32px 'Trebuchet MS', sans-serif">Clean Block</option>
+              </select>
+            </label>
+            <canvas id="typeCanvas" width="320" height="100" class="sig-canvas"></canvas>
+          </div>
+
+          <!-- Upload Mode (Auto white-bg removal) -->
+          <div id="sigMode-upload" class="sig-pane">
+            <label class="btn btn-outline full-width">
+              Choose Signature Image (PNG/JPG)
+              <input type="file" id="uploadSigInput" accept="image/*" hidden>
+            </label>
+            <label class="check-row">
+              <input type="checkbox" id="removeBgCheck" checked>
+              <span>Auto-remove white paper background</span>
+            </label>
+            <canvas id="uploadCanvas" width="320" height="100" class="sig-canvas"></canvas>
+          </div>
+
+          <div class="btn-row stack-top">
+            <button type="button" id="placeSigBtn" class="btn btn-secondary full-width" disabled>+ Place Signature on Page</button>
+            <button type="button" id="placeDateBtn" class="btn btn-outline full-width" disabled>+ Add Today's Date Stamp</button>
+          </div>
+
+          <div class="placements-info">
+            <span id="placementCount">0 signatures placed</span>
+            <button type="button" id="clearPlacementsBtn" class="link-btn">Clear page</button>
+          </div>
+
+          <button type="button" id="applySignBtn" class="btn btn-primary full-width" disabled>Apply &amp; Download Signed PDF</button>
+          <div id="signStatus" class="status-msg" aria-live="polite"></div>
+        </div>
+
+        <!-- Right Stage: Interactive PDF Page -->
+        <div class="card preview-card">
+          <div class="card-head">
+            <h3>Drag &amp; Resize Signatures on Page</h3>
+            <div class="pager">
+              <button type="button" id="prevPageBtn" class="btn btn-outline btn-sm" disabled>◀ Prev</button>
+              <span id="pageIndicator">Page 0 / 0</span>
+              <button type="button" id="nextPageBtn" class="btn btn-outline btn-sm" disabled>Next ▶</button>
+            </div>
+          </div>
+          <div class="preview-stage" id="signPreviewStage">
+            <p class="placeholder-text" id="signPlaceholder">Upload a PDF on the left to start placing signatures.</p>
+            <div class="page-frame hidden" id="signPageFrame">
+              <img id="signPageImg" alt="PDF Page for Signing" draggable="false">
+              <div id="sigOverlayLayer" class="sig-overlay-layer"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>&copy; <span id="currentYear"></span> Solomon Oluwadunsin Falabake | DocuFlow Studio</p>
+    <p id="lastModified"></p>
+  </footer>
+</body>
+</html>
